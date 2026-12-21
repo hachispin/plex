@@ -111,6 +111,22 @@ class FontDefaultsTests(unittest.TestCase):
                     self.assertEqual(default, disabled)
 
     @unittest.skipUnless(shutil.which("hb-shape"), "Requires the HarfBuzz hb-shape command")
+    def test_seven_period_kerning(self):
+        for path in FONT_PATHS:
+            for sample in ("7.", "7.5"):
+                for numeral_style in ("onum=0", "onum=1"):
+                    with self.subTest(font=path.name, sample=sample, style=numeral_style):
+                        plain = shape(path, sample, f"{numeral_style},kern=0")
+                        kerned = shape(path, sample, numeral_style)
+
+                        self.assertEqual(kerned[1:], plain[1:])
+
+                        if path.parent.name in TARGET_FAMILIES:
+                            self.assertLess(kerned[0]["ax"], plain[0]["ax"])
+                        else:
+                            self.assertEqual(kerned, plain)
+
+    @unittest.skipUnless(shutil.which("hb-shape"), "Requires the HarfBuzz hb-shape command")
     def test_repeated_angle_kerning(self):
         for path in FONT_PATHS:
             for length in (2, 3, 5):

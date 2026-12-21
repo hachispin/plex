@@ -18,7 +18,7 @@ FONTS = Path(__file__).resolve().parents[1] / "fonts"
 NUMERIC_COLON_FAMILIES = {"sans", "serif"}
 TEXT_DEFAULT_FAMILIES = {"sans", "serif", "mono"}
 SLASH_KERNING_FAMILIES = {"sans", "serif"}
-ANGLE_KERNING_FAMILIES = {"sans", "serif"}
+PUNCTUATION_KERNING_FAMILIES = {"sans", "serif"}
 
 
 def enable_italic_ss02(font):
@@ -241,30 +241,26 @@ def add_numeric_colon(font):
 
 def set_kerning_pair(subtable, first, second, value1, value2, glyph_map):
     pairs = dict(zip(subtable.Coverage.glyphs, subtable.PairSet))
-
-    if first not in pairs:
-        pairs[first] = otTables.PairSet()
-        pairs[first].PairValueRecord = []
-
-    pair_set = pairs[first]
+    records = pairs[first].PairValueRecord if first in pairs else []
     target = next(
-        (pair for pair in pair_set.PairValueRecord if pair.SecondGlyph == second),
+        (pair for pair in records if pair.SecondGlyph == second),
         None,
     )
 
     if target is not None and target.Value1 == value1 and target.Value2 == value2:
         return False
 
-    if target is not None:
-        pair_set.PairValueRecord.remove(target)
-
     replacement = otTables.PairValueRecord()
     replacement.SecondGlyph = second
     replacement.Value1 = deepcopy(value1)
     replacement.Value2 = deepcopy(value2)
+    # Multiple glyphs can share a pair set, so replace only this glyph's entry.
+    pair_set = otTables.PairSet()
+    pair_set.PairValueRecord = [pair for pair in records if pair is not target]
     pair_set.PairValueRecord.append(replacement)
     pair_set.PairValueRecord.sort(key=lambda pair: glyph_map[pair.SecondGlyph])
     pair_set.PairValueCount = len(pair_set.PairValueRecord)
+    pairs[first] = pair_set
     subtable.Coverage = buildCoverage(pairs, glyph_map)
     subtable.PairSet = [pairs[glyph] for glyph in subtable.Coverage.glyphs]
     subtable.PairSetCount = len(subtable.PairSet)
@@ -322,7 +318,7 @@ def match_repeated_slash_kerning(font):
     return changed
 
 
-def kern_repeated_angles(font):
+def kern_punctuation_pairs(font):
     gpos = font.get("GPOS")
 
     if gpos is None or gpos.table.FeatureList is None:
@@ -336,6 +332,13 @@ def kern_repeated_angles(font):
     }
     glyph_map = font.getReverseGlyphMap()
     cmap = font.getBestCmap()
+    less, greater, seven, period = (cmap[ord(character)] for character in "<>7.")
+    pairs = [(less, less), (greater, greater), (seven, period)]
+    oldstyle_seven = f"{seven}.tosf"
+
+    if oldstyle_seven in glyph_map:
+        pairs.append((oldstyle_seven, period))
+
     value = buildValue({"XAdvance": -round(font["head"].unitsPerEm * 0.1)})
 
     # Use the final pair-positioning lookup so these explicit pairs take
@@ -352,13 +355,12 @@ def kern_repeated_angles(font):
 
             changed = False
 
-            for character in "<>":
-                glyph = cmap[ord(character)]
-                changed = set_kerning_pair(subtable, glyph, glyph, value, None, glyph_map) or changed
+            for first, second in pairs:
+                changed = set_kerning_pair(subtable, first, second, value, None, glyph_map) or changed
 
             return changed
 
-    raise ValueError("No suitable kerning lookup for repeated angle symbols")
+    raise ValueError("No suitable kerning lookup for punctuation pairs")
 
 
 def customize_font(path):
@@ -380,10 +382,9 @@ def customize_font(path):
         kerning_changed = (
             match_repeated_slash_kerning(font) if path.parent.name in SLASH_KERNING_FAMILIES else False
         )
-        angle_kerning_changed = (
-            kern_repeated_angles(font) if path.parent.name in ANGLE_KERNING_FAMILIES else False
-        )
-        kerning_changed = kerning_changed or angle_kerning_changed
+
+        if path.parent.name in PUNCTUATION_KERNING_FAMILIES:
+            kerning_changed = kern_punctuation_pairs(font) or kerning_changed
 
         if not any((italic_changed, ligatures_changed, numeric_colon_changed, kerning_changed)):
             return False
