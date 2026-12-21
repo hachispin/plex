@@ -111,6 +111,38 @@ class FontDefaultsTests(unittest.TestCase):
                     self.assertEqual(default, disabled)
 
     @unittest.skipUnless(shutil.which("hb-shape"), "Requires the HarfBuzz hb-shape command")
+    def test_figure_spacing(self):
+        digits = "0123456789"
+        pairs = " ".join(a + b for a in digits for b in digits)
+        samples = f"{pairs} 17,479.79 11:07 9,999.99"
+
+        for path in FONT_PATHS:
+            if path.parent.name not in TARGET_FAMILIES:
+                continue
+
+            for style in ("onum=0", "onum=1"):
+                with self.subTest(font=path.name, style=style):
+                    # Proportional spacing must survive disabling kerning.
+                    plain = shape(path, digits, f"{style},kern=0")
+                    widths = [glyph["ax"] for glyph in plain]
+                    self.assertGreater(len(set(widths)), 2)
+                    self.assertLess(widths[1], widths[0])
+
+                    tabular = shape(path, samples, f"{style},tnum=1")
+                    self.assertEqual(tabular, shape(path, samples, f"{style},tnum=1,kern=0"))
+                    self.assertEqual(len(tabular), len(samples))
+
+                    for glyph, ch in zip(tabular, samples):
+                        if ch.isdigit():
+                            self.assertEqual(glyph["ax"], widths[0])
+                            self.assertEqual(glyph["g"].removesuffix(".tnum"), plain[int(ch)]["g"])
+
+                    for pair in ("17", "47", "67", "74", "76", "7,", ".7"):
+                        kerned = shape(path, pair, style)
+                        unkerned = shape(path, pair, f"{style},kern=0")
+                        self.assertLess(kerned[0]["ax"], unkerned[0]["ax"], pair)
+
+    @unittest.skipUnless(shutil.which("hb-shape"), "Requires the HarfBuzz hb-shape command")
     def test_seven_period_kerning(self):
         for path in FONT_PATHS:
             for sample in ("7.", "7.5"):
@@ -207,7 +239,10 @@ class FontDefaultsTests(unittest.TestCase):
             if path.parent.name not in TARGET_FAMILIES:
                 continue
 
-            for features in ("onum=1", "zero=1", "ss01=1", "sups=1", "sinf=1"):
+            for features in (
+                "onum=1", "zero=1", "ss01=1", "sups=1", "sinf=1",
+                "tnum=1", "tnum=1,onum=1,zero=1", "tnum=1,ss04=1",
+            ):
                 with self.subTest(font=path.name, features=features):
                     expected = shape(path, "00∶12 34∶56 78∶90", f"{features},calt=0")
                     self.assertEqual(shape(path, "00:12 34:56 78:90", features), expected)

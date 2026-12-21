@@ -21,7 +21,7 @@ Sans and Serif apply the same pair kerning to repeated backslashes as repeated f
 
 Repeated `<<` and `>>` pairs are tightened symmetrically in Sans and Serif, including longer runs. Each character remains a separate glyph.
 
-Sans and Serif bring the period closer to `7` in both lining and oldstyle figures.
+Sans and Serif use proportional figures by default, including oldstyle figures (`onum`). They adjust spacing in pairs such as `17`, `74`, `7.` and `7,`. Enable **tabular figures** (`tnum`) for equal-width digits and aligned decimals in columns. Both modes support slashed and dotted zeros.
 
 Sans and Serif use the existing ratio glyph (`∶`) for a colon directly between digits, as in `1:1` or `12:34`. This contextual alternate (`calt`) is enabled by default; other colons keep their usual appearance. It also works with alternate digit styles. Mono and Math do not apply this substitution.
 

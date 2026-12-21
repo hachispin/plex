@@ -8,17 +8,16 @@ from copy import deepcopy
 from io import BytesIO
 from pathlib import Path
 
-from fontTools.otlLib.builder import buildCoverage, buildLookup, buildValue
+from fontTools.otlLib.builder import buildCoverage, buildLookup, buildSingleSubstSubtable, buildValue
 from fontTools.ttLib import TTFont
 from fontTools.ttLib.tables.DefaultTable import DefaultTable
 from fontTools.ttLib.tables import otTables
 
 
 FONTS = Path(__file__).resolve().parents[1] / "fonts"
-NUMERIC_COLON_FAMILIES = {"sans", "serif"}
+NUMERIC_FAMILIES = {"sans", "serif"}
 TEXT_DEFAULT_FAMILIES = {"sans", "serif", "mono"}
 SLASH_KERNING_FAMILIES = {"sans", "serif"}
-PUNCTUATION_KERNING_FAMILIES = {"sans", "serif"}
 
 
 def enable_italic_ss02(font):
@@ -120,6 +119,117 @@ def enable_standard_ligatures(font):
     return changed
 
 
+def add_substitution(gsub, tag, subtable):
+    features = gsub.FeatureList.FeatureRecord
+    matching = [record.Feature for record in features if record.FeatureTag == tag]
+    lookup_index = len(gsub.LookupList.Lookup)
+    gsub.LookupList.Lookup.append(buildLookup([subtable]))
+    gsub.LookupList.LookupCount = len(gsub.LookupList.Lookup)
+
+    language_systems = []
+
+    for record in gsub.ScriptList.ScriptRecord:
+        if record.Script.DefaultLangSys is not None:
+            language_systems.append(record.Script.DefaultLangSys)
+
+        language_systems.extend(item.LangSys for item in record.Script.LangSysRecord)
+
+    if matching:
+        for feature in matching:
+            feature.LookupListIndex.append(lookup_index)
+            feature.LookupCount = len(feature.LookupListIndex)
+    else:
+        if getattr(gsub, "FeatureVariations", None) is not None:
+            raise ValueError("Variable GSUB features are not supported")
+
+        # Feature records must remain sorted. Adjust references to shifted ones.
+        feature_index = next(
+            (index for index, record in enumerate(features) if record.FeatureTag > tag),
+            len(features),
+        )
+        record = otTables.FeatureRecord()
+        record.FeatureTag = tag
+        record.Feature = otTables.Feature()
+        record.Feature.FeatureParams = None
+        record.Feature.LookupListIndex = [lookup_index]
+        record.Feature.LookupCount = 1
+        features.insert(feature_index, record)
+        gsub.FeatureList.FeatureCount = len(features)
+
+        for language in language_systems:
+            language.FeatureIndex = [
+                index + (index >= feature_index) for index in language.FeatureIndex
+            ]
+
+            if language.ReqFeatureIndex != 0xFFFF and language.ReqFeatureIndex >= feature_index:
+                language.ReqFeatureIndex += 1
+
+    indexes = {index for index, record in enumerate(features) if record.FeatureTag == tag}
+
+    for language in language_systems:
+        language.FeatureIndex = sorted(set(language.FeatureIndex) | indexes)
+        language.FeatureCount = len(language.FeatureIndex)
+
+
+def make_figures_proportional(font, family):
+    gsub = font["GSUB"].table
+
+    if any(record.FeatureTag == "tnum" for record in gsub.FeatureList.FeatureRecord):
+        return False
+
+    # Left and right trims in Plex's 1000-unit em. Keep room between the
+    # broad foot of Sans 1 and the lower curve of 3, especially in Bold.
+    # Leave 0 (including its alternates) and 4 at their full width.
+    trims = {
+        "1": (26, 12) if family == "sans" else (34, 30),
+        "2": (16, 16),
+        "3": (0, 22) if family == "sans" else (18, 18),
+        "5": (14, 14),
+        "6": (6, 6),
+        "7": (24, 24),
+        "8": (4, 4),
+        "9": (6, 6),
+    }
+
+    # Ease off the sidebearing reductions as the strokes get heavier.
+    weight = font["OS/2"].usWeightClass
+    scale = 1 - max(0, weight - 450) / 750
+    cmap = font.getBestCmap()
+    glyf = font["glyf"]
+    metrics = font["hmtx"]
+    tabular_width = metrics[cmap[ord("0")]][0]
+    substitutions = {}
+
+    for digit, (left, right) in trims.items():
+        inset = round(left * scale)
+        reduction = inset + round(right * scale)
+
+        for suffix in ("", ".tosf"):
+            name = cmap[ord(digit)] + suffix
+            tabular = name + ".tnum"
+            glyph = glyf[name]
+            width, lsb = metrics[name]
+
+            if glyph.isComposite() or tabular in glyf:
+                raise ValueError(f"Unexpected Plex figure: {name}")
+
+            # A few oldstyle widths differ slightly from the face's zero.
+            glyf[tabular] = deepcopy(glyph)
+            metrics[tabular] = (tabular_width, lsb)
+            substitutions[name] = tabular
+
+            glyph.coordinates.translate((-inset, 0))
+            glyph.xMin -= inset
+            glyph.xMax -= inset
+            metrics[name] = (width - reduction, lsb - inset)
+
+    # Refresh cached glyph IDs before building coverages for the new glyphs.
+    font.setGlyphOrder(glyf.glyphOrder)
+    add_substitution(gsub, "tnum", buildSingleSubstSubtable(substitutions))
+
+    return True
+
+
 def numeric_glyphs(font):
     cmap = font.getBestCmap()
     digits = {cmap[ord(digit)] for digit in "0123456789"}
@@ -153,7 +263,8 @@ def add_numeric_colon(font):
     cmap = font.getBestCmap()
     colon = cmap[ord(":")]
     ratio = cmap[0x2236]
-    digits = numeric_glyphs(font)
+    # The tnum lookup always runs after the numeric-colon lookup.
+    digits = {name for name in numeric_glyphs(font) if not name.endswith(".tnum")}
     gsub = font["GSUB"].table
     features = gsub.FeatureList.FeatureRecord
     calt_features = [record.Feature for record in features if record.FeatureTag == "calt"]
@@ -188,53 +299,7 @@ def add_numeric_colon(font):
     subtable.LookAheadGlyphCount = 1
     subtable.Substitute = [ratio]
     subtable.GlyphCount = 1
-    lookup_index = len(gsub.LookupList.Lookup)
-    gsub.LookupList.Lookup.append(buildLookup([subtable]))
-    gsub.LookupList.LookupCount = len(gsub.LookupList.Lookup)
-
-    language_systems = []
-
-    for record in gsub.ScriptList.ScriptRecord:
-        if record.Script.DefaultLangSys is not None:
-            language_systems.append(record.Script.DefaultLangSys)
-
-        language_systems.extend(item.LangSys for item in record.Script.LangSysRecord)
-
-    if calt_features:
-        for feature in calt_features:
-            feature.LookupListIndex.append(lookup_index)
-            feature.LookupCount = len(feature.LookupListIndex)
-    else:
-        if getattr(gsub, "FeatureVariations", None) is not None:
-            raise ValueError("Variable GSUB features are not supported")
-
-        # Feature records must remain sorted. Adjust references to shifted ones.
-        feature_index = next(
-            (index for index, record in enumerate(features) if record.FeatureTag > "calt"),
-            len(features),
-        )
-        record = otTables.FeatureRecord()
-        record.FeatureTag = "calt"
-        record.Feature = otTables.Feature()
-        record.Feature.FeatureParams = None
-        record.Feature.LookupListIndex = [lookup_index]
-        record.Feature.LookupCount = 1
-        features.insert(feature_index, record)
-        gsub.FeatureList.FeatureCount = len(features)
-
-        for language in language_systems:
-            language.FeatureIndex = [
-                index + (index >= feature_index) for index in language.FeatureIndex
-            ]
-
-            if language.ReqFeatureIndex != 0xFFFF and language.ReqFeatureIndex >= feature_index:
-                language.ReqFeatureIndex += 1
-
-    calt_indexes = {index for index, record in enumerate(features) if record.FeatureTag == "calt"}
-
-    for language in language_systems:
-        language.FeatureIndex = sorted(set(language.FeatureIndex) | calt_indexes)
-        language.FeatureCount = len(language.FeatureIndex)
+    add_substitution(gsub, "calt", subtable)
 
     return True
 
@@ -318,7 +383,7 @@ def match_repeated_slash_kerning(font):
     return changed
 
 
-def kern_punctuation_pairs(font):
+def kern_punctuation_pairs(font, family):
     gpos = font.get("GPOS")
 
     if gpos is None or gpos.table.FeatureList is None:
@@ -332,14 +397,25 @@ def kern_punctuation_pairs(font):
     }
     glyph_map = font.getReverseGlyphMap()
     cmap = font.getBestCmap()
-    less, greater, seven, period = (cmap[ord(character)] for character in "<>7.")
-    pairs = [(less, less), (greater, greater), (seven, period)]
-    oldstyle_seven = f"{seven}.tosf"
+    pairs = {(cmap[ord(ch)], cmap[ord(ch)]): -100 for ch in "<>"}
 
-    if oldstyle_seven in glyph_map:
-        pairs.append((oldstyle_seven, period))
+    # The tabular alternates bypass these pairs, including decimal punctuation.
+    for suffix in ("", ".tosf"):
+        adjustments = {
+            "17": -32, "47": -40, "67": -30, "74": -60, "76": -32,
+            "7.": -100, "7,": -100, ".7": -50, ",7": -50,
+        }
 
-    value = buildValue({"XAdvance": -round(font["head"].unitsPerEm * 0.1)})
+        if family == "sans":
+            adjustments.update({"13": 14, "14": 10})
+
+        if not suffix:
+            # Lining 9 leaves more room near the baseline than oldstyle 9.
+            adjustments.update({"9.": -42, "9,": -42, ".9": -28, ",9": -28})
+
+        for pair, advance in adjustments.items():
+            first, second = (cmap[ord(ch)] + (suffix if ch.isdigit() else "") for ch in pair)
+            pairs[first, second] = advance
 
     # Use the final pair-positioning lookup so these explicit pairs take
     # precedence over its class-based fallback without replacing other pairs.
@@ -355,7 +431,8 @@ def kern_punctuation_pairs(font):
 
             changed = False
 
-            for first, second in pairs:
+            for (first, second), advance in pairs.items():
+                value = buildValue({"XAdvance": advance})
                 changed = set_kerning_pair(subtable, first, second, value, None, glyph_map) or changed
 
             return changed
@@ -371,25 +448,27 @@ def customize_font(path):
             return False
 
         italic_changed = enable_italic_ss02(font)
-        ligatures_changed = (
+        gsub_changed = (
             enable_standard_ligatures(font)
             if path.parent.name == "serif"
             else disable_standard_ligatures(font)
         )
-        numeric_colon_changed = (
-            add_numeric_colon(font) if path.parent.name in NUMERIC_COLON_FAMILIES else False
-        )
+
+        if path.parent.name in NUMERIC_FAMILIES:
+            gsub_changed = add_numeric_colon(font) or gsub_changed
+            gsub_changed = make_figures_proportional(font, path.parent.name) or gsub_changed
+
         kerning_changed = (
             match_repeated_slash_kerning(font) if path.parent.name in SLASH_KERNING_FAMILIES else False
         )
 
-        if path.parent.name in PUNCTUATION_KERNING_FAMILIES:
-            kerning_changed = kern_punctuation_pairs(font) or kerning_changed
+        if path.parent.name in NUMERIC_FAMILIES:
+            kerning_changed = kern_punctuation_pairs(font, path.parent.name) or kerning_changed
 
-        if not any((italic_changed, ligatures_changed, numeric_colon_changed, kerning_changed)):
+        if not any((italic_changed, gsub_changed, kerning_changed)):
             return False
 
-        if not ligatures_changed and not numeric_colon_changed:
+        if not gsub_changed:
             # Avoid recompiling feature tables when only character maps change.
             original_gsub = DefaultTable("GSUB")
             original_gsub.data = font.reader["GSUB"]
