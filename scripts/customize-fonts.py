@@ -6,9 +6,18 @@ Requires fonttools. Run again after replacing fonts with upstream builds.
 from collections import Counter
 from copy import deepcopy
 from io import BytesIO
+from math import ceil
 from pathlib import Path
 
-from fontTools.otlLib.builder import buildCoverage, buildLookup, buildSingleSubstSubtable, buildValue
+from fontTools.otlLib.builder import (
+    buildCoverage,
+    buildLookup,
+    buildPairPosGlyphsSubtable,
+    buildSingleSubstSubtable,
+    buildValue,
+)
+from fontTools.pens.boundsPen import BoundsPen
+from fontTools.pens.transformPen import TransformPen
 from fontTools.ttLib import TTFont
 from fontTools.ttLib.tables.DefaultTable import DefaultTable
 from fontTools.ttLib.tables import otTables
@@ -304,36 +313,115 @@ def add_numeric_colon(font):
     return True
 
 
-def set_kerning_pair(subtable, first, second, value1, value2, glyph_map):
-    pairs = dict(zip(subtable.Coverage.glyphs, subtable.PairSet))
-    records = pairs[first].PairValueRecord if first in pairs else []
-    target = next(
-        (pair for pair in records if pair.SecondGlyph == second),
-        None,
-    )
+def explicit_pairs(subtable):
+    return {
+        (first, pair.SecondGlyph): (pair.Value1, pair.Value2)
+        for first, pair_set in zip(subtable.Coverage.glyphs, subtable.PairSet)
+        for pair in pair_set.PairValueRecord
+    }
 
-    if target is not None and target.Value1 == value1 and target.Value2 == value2:
+
+def set_kerning_pairs(subtable, adjustments, glyph_map):
+    pairs = explicit_pairs(subtable)
+    updates = {
+        pair: (buildValue({"XAdvance": advance}), None)
+        for pair, advance in adjustments.items()
+    }
+
+    if all(pairs.get(pair) == values for pair, values in updates.items()):
         return False
 
-    replacement = otTables.PairValueRecord()
-    replacement.SecondGlyph = second
-    replacement.Value1 = deepcopy(value1)
-    replacement.Value2 = deepcopy(value2)
-    # Multiple glyphs can share a pair set, so replace only this glyph's entry.
-    pair_set = otTables.PairSet()
-    pair_set.PairValueRecord = [pair for pair in records if pair is not target]
-    pair_set.PairValueRecord.append(replacement)
-    pair_set.PairValueRecord.sort(key=lambda pair: glyph_map[pair.SecondGlyph])
-    pair_set.PairValueCount = len(pair_set.PairValueRecord)
-    pairs[first] = pair_set
-    subtable.Coverage = buildCoverage(pairs, glyph_map)
-    subtable.PairSet = [pairs[glyph] for glyph in subtable.Coverage.glyphs]
-    subtable.PairSetCount = len(subtable.PairSet)
+    # Rebuild in one pass so glyphs sharing a PairSet can diverge safely.
+    pairs.update(updates)
+    result = buildPairPosGlyphsSubtable(pairs, glyph_map, 4, 0)
+    subtable.Coverage = result.Coverage
+    subtable.PairSet = result.PairSet
+    subtable.PairSetCount = result.PairSetCount
 
     return True
 
 
-def match_repeated_slash_kerning(font):
+def slash_pairs(subtables, slashes, glyph_map):
+    # A lookup applies only the first matching subtable, even for a zero
+    # adjustment. Explicit exceptions precede the class-based pairs in Plex.
+    pairs = {}
+
+    for subtable in subtables:
+        if subtable.Format == 1:
+            for pair, (value, _) in explicit_pairs(subtable).items():
+                if slashes.intersection(pair):
+                    pairs.setdefault(pair, value.XAdvance)
+
+            continue
+
+        for first in subtable.Coverage.glyphs:
+            row = subtable.ClassDef1.classDefs.get(first, 0)
+            records = subtable.Class1Record[row].Class2Record
+
+            for second in glyph_map if first in slashes else slashes:
+                col = subtable.ClassDef2.classDefs.get(second, 0)
+                pairs.setdefault((first, second), records[col].Value1.XAdvance)
+
+    return {pair: value for pair, value in pairs.items() if value}
+
+
+def backslash_clearance(font, backslash):
+    # Shear the outlines so the backslash is vertical. Measuring the bounds
+    # in this space catches overhanging accents and descenders such as f and j.
+    coords = font["glyf"][backslash].coordinates
+    bottom, _, top, _ = sorted(coords, key=lambda point: (point[1], point[0]))
+    slope = (bottom[0] - top[0]) / (top[1] - bottom[1])
+    glyphs = font.getGlyphSet()
+
+    def bounds(name):
+        pen = BoundsPen(glyphs)
+        glyphs[name].draw(TransformPen(pen, (1, 0, slope, 1, 0, 0)))
+
+        return pen.bounds
+
+    left, _, right, _ = bounds(backslash)
+
+    def clearance(first, second):
+        if first == backslash:
+            return glyphs[first].width + bounds(second)[0] - right
+
+        return glyphs[first].width + left - bounds(first)[2]
+
+    return clearance
+
+
+def kerning_subtables(gpos):
+    # FontTools may wrap a pair lookup in an extension when GPOS grows.
+    lookups = {
+        index
+        for feature in gpos.table.FeatureList.FeatureRecord
+        if feature.FeatureTag == "kern"
+        for index in feature.Feature.LookupListIndex
+    }
+
+    for index in sorted(lookups):
+        lookup = gpos.table.LookupList.Lookup[index]
+
+        if lookup.LookupType not in (2, 9):
+            continue
+
+        subtables = []
+
+        for subtable in lookup.SubTable:
+            if lookup.LookupType == 9:
+                if subtable.ExtensionLookupType != 2:
+                    continue
+
+                subtable = subtable.ExtSubTable
+
+            if subtable.ValueFormat1 == 4 and subtable.ValueFormat2 == 0:
+                subtables.append(subtable)
+
+        if subtables and subtables[0].Format == 1:
+            yield subtables
+
+
+def match_slash_kerning(font, outlines):
     gpos = font.get("GPOS")
 
     if gpos is None or gpos.table.FeatureList is None:
@@ -343,42 +431,39 @@ def match_repeated_slash_kerning(font):
     slash = cmap[ord("/")]
     backslash = cmap[ord("\\")]
     glyph_map = font.getReverseGlyphMap()
-    lookups = {
-        index
-        for feature in gpos.table.FeatureList.FeatureRecord
-        if feature.FeatureTag == "kern"
-        for index in feature.Feature.LookupListIndex
-    }
     changed = False
+    clearance = None
 
-    for index in sorted(lookups):
-        lookup = gpos.table.LookupList.Lookup[index]
+    for subtables in kerning_subtables(gpos):
+        pairs = slash_pairs(subtables, {slash, backslash}, glyph_map)
+        updates = {}
 
-        if lookup.LookupType not in (2, 9):
-            continue
-
-        for subtable in lookup.SubTable:
-            if lookup.LookupType == 9:
-                if subtable.ExtensionLookupType != 2:
-                    continue
-
-                subtable = subtable.ExtSubTable
-
-            if subtable.Format != 1 or slash not in subtable.Coverage.glyphs:
+        for (first, second), advance in pairs.items():
+            if first == second == slash:
+                updates[backslash, backslash] = advance
                 continue
 
-            pairs = dict(zip(subtable.Coverage.glyphs, subtable.PairSet))
-            source = next(
-                (pair for pair in pairs[slash].PairValueRecord if pair.SecondGlyph == slash),
-                None,
-            )
-
-            if source is None:
+            if slash not in (first, second) or backslash in (first, second):
                 continue
 
-            changed = set_kerning_pair(
-                subtable, backslash, backslash, source.Value1, source.Value2, glyph_map
-            ) or changed
+            # Mirror the order as well as the slash. Keep native backslash
+            # adjustments, including the Bulgarian Cyrillic exceptions.
+            target = (second, backslash) if first == slash else (backslash, first)
+
+            if target in pairs:
+                continue
+
+            if advance < 0:
+                if clearance is None:
+                    clearance = backslash_clearance(outlines, backslash)
+
+                advance = max(advance, ceil(20 - clearance(*target)))
+
+            if advance:
+                updates[target] = advance
+
+        if updates:
+            changed = set_kerning_pairs(subtables[0], updates, glyph_map) or changed
 
     return changed
 
@@ -389,12 +474,6 @@ def kern_punctuation_pairs(font, family):
     if gpos is None or gpos.table.FeatureList is None:
         return False
 
-    lookups = {
-        index
-        for feature in gpos.table.FeatureList.FeatureRecord
-        if feature.FeatureTag == "kern"
-        for index in feature.Feature.LookupListIndex
-    }
     glyph_map = font.getReverseGlyphMap()
     cmap = font.getBestCmap()
     pairs = {(cmap[ord(ch)], cmap[ord(ch)]): -100 for ch in "<>"}
@@ -419,23 +498,10 @@ def kern_punctuation_pairs(font, family):
 
     # Use the final pair-positioning lookup so these explicit pairs take
     # precedence over its class-based fallback without replacing other pairs.
-    for index in sorted(lookups, reverse=True):
-        lookup = gpos.table.LookupList.Lookup[index]
+    lookups = list(kerning_subtables(gpos))
 
-        if lookup.LookupType != 2:
-            continue
-
-        for subtable in lookup.SubTable:
-            if subtable.Format != 1 or subtable.ValueFormat1 != 4 or subtable.ValueFormat2 != 0:
-                continue
-
-            changed = False
-
-            for (first, second), advance in pairs.items():
-                value = buildValue({"XAdvance": advance})
-                changed = set_kerning_pair(subtable, first, second, value, None, glyph_map) or changed
-
-            return changed
+    if lookups:
+        return set_kerning_pairs(lookups[-1][0], pairs, glyph_map)
 
     raise ValueError("No suitable kerning lookup for punctuation pairs")
 
@@ -458,9 +524,13 @@ def customize_font(path):
             gsub_changed = add_numeric_colon(font) or gsub_changed
             gsub_changed = make_figures_proportional(font, path.parent.name) or gsub_changed
 
-        kerning_changed = (
-            match_repeated_slash_kerning(font) if path.parent.name in SLASH_KERNING_FAMILIES else False
-        )
+        kerning_changed = False
+
+        if path.parent.name in SLASH_KERNING_FAMILIES:
+            # Measuring the outlines expands composite glyphs. Keep this
+            # separate so saving a kerning edit preserves the original glyf.
+            with TTFont(path) as outlines:
+                kerning_changed = match_slash_kerning(font, outlines)
 
         if path.parent.name in NUMERIC_FAMILIES:
             kerning_changed = kern_punctuation_pairs(font, path.parent.name) or kerning_changed

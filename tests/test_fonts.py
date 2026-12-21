@@ -208,6 +208,48 @@ class FontDefaultsTests(unittest.TestCase):
                         self.assertLess(adjustments[0][0][0], 0)
 
     @unittest.skipUnless(shutil.which("hb-shape"), "Requires the HarfBuzz hb-shape command")
+    def test_mirrored_slash_kerning(self):
+        # Cover explicit pairs and class-based kerning in all three scripts.
+        letters = "AÁOTVWXYovΑΤΥАТУ"
+        pairs = []
+
+        for letter in letters:
+            pairs.extend(("/" + letter, letter + "\\", letter + "/", "\\" + letter))
+
+        sample = " ".join(pairs)
+
+        for path in FONT_PATHS:
+            if path.parent.name not in TARGET_FAMILIES:
+                continue
+
+            with self.subTest(font=path.name):
+                plain = shape(path, sample, "kern=0")
+                kerned = shape(path, sample)
+                self.assertEqual(len(kerned), len(sample))
+                self.assertEqual(len(plain), len(sample))
+                advances = {
+                    pair: kerned[i * 3]["ax"] - plain[i * 3]["ax"]
+                    for i, pair in enumerate(pairs)
+                }
+
+                self.assertLess(advances["/A"], 0)
+                self.assertLess(advances["V/"], 0)
+                self.assertGreater(advances["/V"], 0)
+
+                for source, mirror in zip(pairs[::2], pairs[1::2]):
+                    self.assertEqual(advances[source], advances[mirror], source)
+
+    @unittest.skipUnless(shutil.which("hb-shape"), "Requires the HarfBuzz hb-shape command")
+    def test_backslash_overhangs(self):
+        path = ROOT / "fonts" / "serif" / "IBMPlexSerif-Italic.ttf"
+
+        for sample in ("\\f", "\\j", "f\\"):
+            with self.subTest(sample=sample):
+                plain = shape(path, sample, "kern=0")
+                kerned = shape(path, sample)
+                self.assertGreater(kerned[0]["ax"], plain[0]["ax"])
+
+    @unittest.skipUnless(shutil.which("hb-shape"), "Requires the HarfBuzz hb-shape command")
     def test_numeric_colons(self):
         numeric_text = " ".join(f"{left}:{right}" for left in range(10) for right in range(10))
         numeric_text += " 12:34 1:2:3 00:00:00 a1:1b (123:456)"

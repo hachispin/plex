@@ -17,7 +17,7 @@ All Sans, Serif, and Mono italics use the single-storey `g` and its accented for
 
 Standard ligatures (`liga`) are enabled in Serif, including its native `fi` and `fl` substitutions. They are disabled in Sans and Math; Mono has no standard ligatures.
 
-Sans and Serif apply the same pair kerning to repeated backslashes as repeated forward slashes, so runs such as `///` and `\\\` receive matching spacing adjustments.
+Sans and Serif mirror forward-slash kerning for backslashes, including `/A` and `A\`, `V/` and `\V`, and repeated slashes. Existing backslash adjustments are preserved. Where a mirrored pair would crowd an accent or descender, the backslash gets extra clearance.
 
 Repeated `<<` and `>>` pairs are tightened symmetrically in Sans and Serif, including longer runs. Each character remains a separate glyph.
 
