@@ -481,23 +481,26 @@ def figure_kerning(font, family, oldstyle):
     pairs = {
         "15": blend(-18, -8),
         "16": -22,
-        "17": -44 if oldstyle else -32,
+        "17": -60 if oldstyle else -48,
         "18": -12,
         "19": blend(-56, -40),
+        "31": 10,
         "47": -40,
         "49": -28,
-        "51": -20 if oldstyle else -32,
+        "51": -4 if oldstyle else -16,
         "57": -24,
-        "59": -32,
-        "61": -36 if oldstyle else -42,
-        "67": -30 if oldstyle else -50,
+        "59": -24 if oldstyle else -32,
+        "61": -12 if oldstyle else -30,
+        "67": -20 if oldstyle else -50,
+        "73": -12,
         "74": -60,
-        "76": -32,
+        "75": -14,
+        "76": -22 if oldstyle else -32,
     }
 
     if oldstyle:
-        # The descending 3 leaves an open pocket next to the bowl of 6.
-        pairs["63"] = -46
+        # Leave room on both sides of 6 in runs such as 1631.
+        pairs["63"] = -34
 
         if family == "sans":
             pairs.update({"13": blend(-36, -4), "14": 10, "23": -22, "93": -20})

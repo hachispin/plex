@@ -114,7 +114,8 @@ class FontDefaultsTests(unittest.TestCase):
     def test_figure_spacing(self):
         digits = "0123456789"
         pairs = " ".join(a + b for a in digits for b in digits)
-        samples = f"{pairs} 17,479.79 11:07 9,999.99"
+        runs = ("11703", "63751", "31516131", "1963676", "175931")
+        samples = " ".join((pairs, *runs, "17,479.79 11:07 9,999.99"))
 
         for path in FONT_PATHS:
             if path.parent.name not in TARGET_FAMILIES:
@@ -147,8 +148,20 @@ class FontDefaultsTests(unittest.TestCase):
 
                         return kerned[index]["ax"] - unkerned[index]["ax"]
 
-                    for pair in ("17", "19", "47", "51", "61", "67", "74", "76", "7,", ".7"):
+                    for pair in ("17", "19", "47", "51", "61", "67", "73", "74", "75", "76", "7,", ".7"):
                         self.assertLess(adjustment(pair), 0, pair)
+
+                    self.assertGreater(adjustment("31"), 0)
+
+                    # Both neighbors of an interior digit can affect spacing.
+                    for run in runs:
+                        start = samples.index(run)
+                        expected = [adjustment(run[i:i + 2]) for i in range(len(run) - 1)] + [0]
+                        actual = [
+                            kerned[i]["ax"] - unkerned[i]["ax"]
+                            for i in range(start, start + len(run))
+                        ]
+                        self.assertEqual(actual, expected, run)
 
                     if path.stem.endswith("-Regular"):
                         self.assertLess(adjustment("13"), 0)
