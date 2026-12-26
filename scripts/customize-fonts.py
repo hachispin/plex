@@ -468,6 +468,53 @@ def match_slash_kerning(font, outlines):
     return changed
 
 
+def figure_kerning(font, family, oldstyle):
+    # Regular uses the Text outlines. Leave more room as strokes thicken
+    # between Text (450) and Bold (700), especially at the foot of 1.
+    weight = font["OS/2"].usWeightClass
+    fraction = max(0, weight - 450) / 250
+    italic = font["OS/2"].fsSelection & 1
+
+    def blend(text, bold):
+        return round(text + fraction * (bold - text))
+
+    pairs = {
+        "15": blend(-18, -8),
+        "16": -22,
+        "17": -44 if oldstyle else -32,
+        "18": -12,
+        "19": blend(-56, -40),
+        "47": -40,
+        "49": -28,
+        "51": -20 if oldstyle else -32,
+        "57": -24,
+        "59": -32,
+        "61": -36 if oldstyle else -42,
+        "67": -30 if oldstyle else -50,
+        "74": -60,
+        "76": -32,
+    }
+
+    if oldstyle:
+        # The descending 3 leaves an open pocket next to the bowl of 6.
+        pairs["63"] = -46
+
+        if family == "sans":
+            pairs.update({"13": blend(-36, -4), "14": 10, "23": -22, "93": -20})
+        else:
+            pairs["13"] = blend(-12, 0) if italic else blend(-32, -14)
+    else:
+        pairs.update({"24": -18, "69": -38})
+
+        if family == "sans":
+            pairs["13"] = -20 if italic else blend(-18, 14)
+            pairs.update({"14": blend(-16, 6), "41": -22, "93": -22})
+        else:
+            pairs.update({"13": blend(-24, -12), "14": -42, "41": -36})
+
+    return pairs
+
+
 def kern_punctuation_pairs(font, family):
     gpos = font.get("GPOS")
 
@@ -480,13 +527,8 @@ def kern_punctuation_pairs(font, family):
 
     # The tabular alternates bypass these pairs, including decimal punctuation.
     for suffix in ("", ".tosf"):
-        adjustments = {
-            "17": -32, "47": -40, "67": -30, "74": -60, "76": -32,
-            "7.": -100, "7,": -100, ".7": -50, ",7": -50,
-        }
-
-        if family == "sans":
-            adjustments.update({"13": 14, "14": 10})
+        adjustments = figure_kerning(font, family, oldstyle=bool(suffix))
+        adjustments.update({"7.": -100, "7,": -100, ".7": -50, ",7": -50})
 
         if not suffix:
             # Lining 9 leaves more room near the baseline than oldstyle 9.

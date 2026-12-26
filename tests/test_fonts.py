@@ -137,10 +137,29 @@ class FontDefaultsTests(unittest.TestCase):
                             self.assertEqual(glyph["ax"], widths[0])
                             self.assertEqual(glyph["g"].removesuffix(".tnum"), plain[int(ch)]["g"])
 
-                    for pair in ("17", "47", "67", "74", "76", "7,", ".7"):
-                        kerned = shape(path, pair, style)
-                        unkerned = shape(path, pair, f"{style},kern=0")
-                        self.assertLess(kerned[0]["ax"], unkerned[0]["ax"], pair)
+                    kerned = shape(path, samples, style)
+                    unkerned = shape(path, samples, f"{style},kern=0")
+                    self.assertEqual(len(kerned), len(samples))
+                    self.assertEqual(len(unkerned), len(samples))
+
+                    def adjustment(pair):
+                        index = samples.index(pair)
+
+                        return kerned[index]["ax"] - unkerned[index]["ax"]
+
+                    for pair in ("17", "19", "47", "51", "61", "67", "74", "76", "7,", ".7"):
+                        self.assertLess(adjustment(pair), 0, pair)
+
+                    if path.stem.endswith("-Regular"):
+                        self.assertLess(adjustment("13"), 0)
+
+                    if style == "onum=1":
+                        self.assertLess(adjustment("63"), 0)
+                    else:
+                        self.assertLess(adjustment("69"), 0)
+
+                        if path.stem == "IBMPlexSans-Bold":
+                            self.assertGreater(adjustment("13"), 0)
 
     @unittest.skipUnless(shutil.which("hb-shape"), "Requires the HarfBuzz hb-shape command")
     def test_seven_period_kerning(self):
