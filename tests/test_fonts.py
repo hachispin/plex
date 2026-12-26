@@ -114,7 +114,7 @@ class FontDefaultsTests(unittest.TestCase):
     def test_figure_spacing(self):
         digits = "0123456789"
         pairs = " ".join(a + b for a in digits for b in digits)
-        runs = ("11703", "63751", "31516131", "1963676", "175931")
+        runs = ("1415", "1516", "1615", "11703", "63751", "31516131", "1963676", "175931")
         samples = " ".join((pairs, *runs, "17,479.79 11:07 9,999.99"))
 
         for path in FONT_PATHS:
@@ -148,8 +148,11 @@ class FontDefaultsTests(unittest.TestCase):
 
                         return kerned[index]["ax"] - unkerned[index]["ax"]
 
-                    for pair in ("17", "19", "47", "51", "61", "67", "73", "74", "75", "76", "7,", ".7"):
+                    for pair in ("17", "19", "47", "67", "73", "74", "75", "76", "7,", ".7"):
                         self.assertLess(adjustment(pair), 0, pair)
+
+                    for pair in ("41", "51", "61"):
+                        self.assertGreaterEqual(adjustment(pair), -18, pair)
 
                     self.assertGreater(adjustment("31"), 0)
 

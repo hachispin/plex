@@ -487,20 +487,18 @@ def figure_kerning(font, family, oldstyle):
         "31": 10,
         "47": -40,
         "49": -28,
-        "51": -4 if oldstyle else -16,
         "57": -24,
         "59": -24 if oldstyle else -32,
-        "61": -12 if oldstyle else -30,
         "67": -20 if oldstyle else -50,
         "73": -12,
         "74": -60,
-        "75": -14,
+        "75": -12,
         "76": -22 if oldstyle else -32,
     }
 
+    # Leave room before 1 in the middle of numbers like 1415 and 1516.
     if oldstyle:
-        # Leave room on both sides of 6 in runs such as 1631.
-        pairs["63"] = -34
+        pairs.update({"41": 12, "51": 8, "61": 4, "63": -34})
 
         if family == "sans":
             pairs.update({"13": blend(-36, -4), "14": 10, "23": -22, "93": -20})
@@ -511,9 +509,9 @@ def figure_kerning(font, family, oldstyle):
 
         if family == "sans":
             pairs["13"] = -20 if italic else blend(-18, 14)
-            pairs.update({"14": blend(-16, 6), "41": -22, "93": -22})
+            pairs.update({"14": blend(-16, 6), "41": 2, "51": 4, "61": -12, "93": -22})
         else:
-            pairs.update({"13": blend(-24, -12), "14": -42, "41": -36})
+            pairs.update({"13": blend(-24, -12), "14": -42, "41": -18, "51": -6, "61": -18})
 
     return pairs
 
