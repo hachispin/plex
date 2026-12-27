@@ -606,14 +606,15 @@ def use_text_as_regular(directory):
     if directory.name not in SUPPORTED_FAMILIES:
         return changed
 
-    for source in sorted(directory.glob("*-Text*.ttf")):
-        variant = source.stem.rsplit("-", 1)[1]
+    prefix = f"IBMPlex{directory.name.title()}"
 
-        if variant not in ("Text", "TextItalic"):
+    for variant, target_variant in (("Text", "Regular"), ("TextItalic", "Italic")):
+        source = directory / f"{prefix}-{variant}.ttf"
+
+        if not source.exists():
             continue
 
-        target_variant = "Regular" if variant == "Text" else "Italic"
-        target = source.with_name(f"{source.stem.rsplit('-', 1)[0]}-{target_variant}.ttf")
+        target = directory / f"{prefix}-{target_variant}.ttf"
 
         with TTFont(source, recalcBBoxes=False, recalcTimestamp=False) as font, TTFont(target) as regular:
             # Keep the normal family's identity and style links so applications
@@ -634,6 +635,10 @@ def use_text_as_regular(directory):
         if target.read_bytes() != data:
             target.write_bytes(data)
             changed.append(target)
+
+        # Only the promoted face ships, including on repeat runs.
+        source.unlink()
+        changed.append(source)
 
     return changed
 

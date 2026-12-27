@@ -30,23 +30,26 @@ class FontDefaultsTests(unittest.TestCase):
     def test_shipped_families(self):
         self.assertEqual({path.parent.name for path in FONT_PATHS}, EXPECTED_FAMILIES)
 
-    def test_regular_uses_text_design(self):
         for path in FONT_PATHS:
-            if path.stem.rsplit("-", 1)[1] not in ("Regular", "Italic"):
-                continue
+            self.assertNotIn(path.stem.rsplit("-", 1)[1], ("Text", "TextItalic"))
 
-            variant = "TextItalic" if path.stem.endswith("-Italic") else "Text"
-            source = path.with_name(f"{path.stem.rsplit('-', 1)[0]}-{variant}.ttf")
+    def test_regular_uses_text_design(self):
+        # Advance and left sidebearing of H in the upstream Text faces.
+        text_metrics = {
+            "Sans-Regular": (710, 90),
+            "Sans-Italic": (688, 36),
+            "Serif-Regular": (791, 52),
+            "Serif-Italic": (729, -21),
+        }
 
-            with self.subTest(font=path.name), TTFont(path) as regular, TTFont(source) as text:
+        for face, metrics in text_metrics.items():
+            family = face.split("-")[0].lower()
+            path = ROOT / "fonts" / family / f"IBMPlex{face}.ttf"
+
+            with self.subTest(font=path.name), TTFont(path) as regular:
                 self.assertEqual(regular["OS/2"].usWeightClass, 400)
-                self.assertEqual(text["OS/2"].usWeightClass, 450)
                 self.assertNotIn("Text", regular["name"].getDebugName(1))
-                self.assertEqual(regular.getGlyphOrder(), text.getGlyphOrder())
-
-                for tag in text.reader.keys():
-                    if tag not in ("name", "head", "OS/2"):
-                        self.assertEqual(regular.reader[tag], text.reader[tag], tag)
+                self.assertEqual(regular["hmtx"]["H"], metrics)
 
     def test_text_promotion_is_repeatable(self):
         promote = runpy.run_path(str(ROOT / "scripts/customize-fonts.py"))["use_text_as_regular"]
@@ -56,8 +59,25 @@ class FontDefaultsTests(unittest.TestCase):
                 target = Path(directory) / family
                 target.mkdir(parents=True)
 
-                for source in (ROOT / "fonts" / family).glob("*.ttf"):
-                    shutil.copyfile(source, target / source.name)
+                prefix = f"IBMPlex{family.title()}"
+
+                for variant, style in (("Text", "Regular"), ("TextItalic", "Italic")):
+                    source = target / f"{prefix}-{variant}.ttf"
+                    regular = target / f"{prefix}-{style}.ttf"
+                    shipped = ROOT / "fonts" / family / regular.name
+
+                    with TTFont(shipped, recalcTimestamp=False) as font:
+                        font["OS/2"].usWeightClass = 450
+                        font.save(source)
+
+                        font["OS/2"].usWeightClass = 400
+                        font["hmtx"]["H"] = (500, 0)
+                        font.save(regular)
+
+                    with self.subTest(font=regular.name):
+                        promote(target)
+                        self.assertFalse(source.exists())
+                        self.assertEqual(regular.read_bytes(), shipped.read_bytes())
 
                 with self.subTest(family=family):
                     self.assertEqual(promote(target), [])

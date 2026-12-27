@@ -11,7 +11,7 @@ Open the `.ttf` files in your desktop font manager to install them. Reinstall th
 
 ![Stock IBM Plex and this fork side by side, showing changes to weight, italic g, ligatures, digit spacing, numeric colons, angle brackets and backslashes](docs/comparison.svg)
 
-Both families use the heavier Text (450) design for Regular and Italic. These faces retain their original names and weight-400 metadata so applications selecting the default family style get the Text appearance automatically. The separately named Text files retain their 450 metadata.
+Both families ship seven weights. Regular and Italic use the heavier Text (450) design while keeping their original names and weight-400 metadata. Applications get the Text appearance by default.
 
 Sans and Serif italics use a single-storey `g` by default. The `ss02` alternate and its accented forms are built into the character mappings, so no application feature setting is needed.
 
@@ -25,7 +25,7 @@ Sans and Serif use proportional figures by default, including oldstyle figures (
 
 Sans and Serif use the existing ratio glyph (`∶`) for a colon directly between digits, as in `1:1` or `12:34`. This contextual alternate (`calt`) is enabled by default and also works with alternate digit styles. Other colons keep their usual appearance.
 
-After replacing TTFs with upstream versions, reapply these defaults:
+When updating from upstream, include Text and Text Italic alongside Regular and Italic in each family folder. The script applies the Text designs to the default faces and then removes the standalone Text files.
 
 ```sh
 python3 -m pip install -r requirements.txt
