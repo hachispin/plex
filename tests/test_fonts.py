@@ -14,7 +14,7 @@ from fontTools.ttLib import TTFont
 
 ROOT = Path(__file__).resolve().parents[1]
 FONT_PATHS = sorted((ROOT / "fonts").glob("*/*.ttf"))
-TARGET_FAMILIES = {"sans", "serif"}
+EXPECTED_FAMILIES = {"sans", "serif"}
 
 
 def shape(path, text, features=None):
@@ -27,9 +27,12 @@ def shape(path, text, features=None):
 
 
 class FontDefaultsTests(unittest.TestCase):
+    def test_shipped_families(self):
+        self.assertEqual({path.parent.name for path in FONT_PATHS}, EXPECTED_FAMILIES)
+
     def test_regular_uses_text_design(self):
         for path in FONT_PATHS:
-            if path.parent.name == "math" or path.stem.rsplit("-", 1)[1] not in ("Regular", "Italic"):
+            if path.stem.rsplit("-", 1)[1] not in ("Regular", "Italic"):
                 continue
 
             variant = "TextItalic" if path.stem.endswith("-Italic") else "Text"
@@ -49,7 +52,7 @@ class FontDefaultsTests(unittest.TestCase):
         promote = runpy.run_path(str(ROOT / "scripts/customize-fonts.py"))["use_text_as_regular"]
 
         with tempfile.TemporaryDirectory() as directory:
-            for family in ("sans", "serif", "mono"):
+            for family in sorted(EXPECTED_FAMILIES):
                 target = Path(directory) / family
                 target.mkdir(parents=True)
 
@@ -118,9 +121,6 @@ class FontDefaultsTests(unittest.TestCase):
         samples = " ".join((pairs, *runs, "17,479.79 11:07 9,999.99"))
 
         for path in FONT_PATHS:
-            if path.parent.name not in TARGET_FAMILIES:
-                continue
-
             for style in ("onum=0", "onum=1"):
                 with self.subTest(font=path.name, style=style):
                     # Proportional spacing must survive disabling kerning.
@@ -187,11 +187,7 @@ class FontDefaultsTests(unittest.TestCase):
                         kerned = shape(path, sample, numeral_style)
 
                         self.assertEqual(kerned[1:], plain[1:])
-
-                        if path.parent.name in TARGET_FAMILIES:
-                            self.assertLess(kerned[0]["ax"], plain[0]["ax"])
-                        else:
-                            self.assertEqual(kerned, plain)
+                        self.assertLess(kerned[0]["ax"], plain[0]["ax"])
 
     @unittest.skipUnless(shutil.which("hb-shape"), "Requires the HarfBuzz hb-shape command")
     def test_repeated_angle_kerning(self):
@@ -211,11 +207,7 @@ class FontDefaultsTests(unittest.TestCase):
 
                         for glyph, original in zip(kerned[:-1], plain[:-1]):
                             self.assertGreater(glyph["ax"], 0)
-
-                            if path.parent.name in TARGET_FAMILIES:
-                                self.assertLess(glyph["ax"], original["ax"])
-                            else:
-                                self.assertEqual(glyph, original)
+                            self.assertLess(glyph["ax"], original["ax"])
 
                         self.assertEqual(kerned[-1], plain[-1])
 
@@ -238,9 +230,7 @@ class FontDefaultsTests(unittest.TestCase):
                         ])
 
                     self.assertEqual(adjustments[0], adjustments[1])
-
-                    if path.parent.name in TARGET_FAMILIES:
-                        self.assertLess(adjustments[0][0][0], 0)
+                    self.assertLess(adjustments[0][0][0], 0)
 
     @unittest.skipUnless(shutil.which("hb-shape"), "Requires the HarfBuzz hb-shape command")
     def test_mirrored_slash_kerning(self):
@@ -254,9 +244,6 @@ class FontDefaultsTests(unittest.TestCase):
         sample = " ".join(pairs)
 
         for path in FONT_PATHS:
-            if path.parent.name not in TARGET_FAMILIES:
-                continue
-
             with self.subTest(font=path.name):
                 plain = shape(path, sample, "kern=0")
                 kerned = shape(path, sample)
@@ -292,13 +279,9 @@ class FontDefaultsTests(unittest.TestCase):
         for path in FONT_PATHS:
             with self.subTest(font=path.name):
                 original = shape(path, numeric_text, "calt=0")
+                expected = shape(path, numeric_text.replace(":", "∶"), "calt=0")
 
-                if path.parent.name in TARGET_FAMILIES:
-                    expected = shape(path, numeric_text.replace(":", "∶"), "calt=0")
-                    self.assertNotEqual(expected, original)
-                else:
-                    expected = original
-
+                self.assertNotEqual(expected, original)
                 self.assertEqual(shape(path, numeric_text), expected)
                 self.assertEqual(shape(path, numeric_text, "calt=1"), expected)
 
@@ -313,9 +296,6 @@ class FontDefaultsTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("hb-shape"), "Requires the HarfBuzz hb-shape command")
     def test_alternate_digits(self):
         for path in FONT_PATHS:
-            if path.parent.name not in TARGET_FAMILIES:
-                continue
-
             for features in (
                 "onum=1", "zero=1", "ss01=1", "sups=1", "sinf=1",
                 "tnum=1", "tnum=1,onum=1,zero=1", "tnum=1,ss04=1",

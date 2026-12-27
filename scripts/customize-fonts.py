@@ -24,9 +24,7 @@ from fontTools.ttLib.tables import otTables
 
 
 FONTS = Path(__file__).resolve().parents[1] / "fonts"
-NUMERIC_FAMILIES = {"sans", "serif"}
-TEXT_DEFAULT_FAMILIES = {"sans", "serif", "mono"}
-SLASH_KERNING_FAMILIES = {"sans", "serif"}
+SUPPORTED_FAMILIES = {"sans", "serif"}
 
 
 def enable_italic_ss02(font):
@@ -550,6 +548,11 @@ def kern_punctuation_pairs(font, family):
 
 
 def customize_font(path):
+    family = path.parent.name
+
+    if family not in SUPPORTED_FAMILIES:
+        return False
+
     with TTFont(path, recalcBBoxes=False, recalcTimestamp=False) as font:
         gsub = font.get("GSUB")
 
@@ -559,24 +562,18 @@ def customize_font(path):
         italic_changed = enable_italic_ss02(font)
         gsub_changed = (
             enable_standard_ligatures(font)
-            if path.parent.name == "serif"
+            if family == "serif"
             else disable_standard_ligatures(font)
         )
+        gsub_changed = add_numeric_colon(font) or gsub_changed
+        gsub_changed = make_figures_proportional(font, family) or gsub_changed
 
-        if path.parent.name in NUMERIC_FAMILIES:
-            gsub_changed = add_numeric_colon(font) or gsub_changed
-            gsub_changed = make_figures_proportional(font, path.parent.name) or gsub_changed
+        # Measuring the outlines expands composite glyphs. Keep this
+        # separate so saving a kerning edit preserves the original glyf.
+        with TTFont(path) as outlines:
+            kerning_changed = match_slash_kerning(font, outlines)
 
-        kerning_changed = False
-
-        if path.parent.name in SLASH_KERNING_FAMILIES:
-            # Measuring the outlines expands composite glyphs. Keep this
-            # separate so saving a kerning edit preserves the original glyf.
-            with TTFont(path) as outlines:
-                kerning_changed = match_slash_kerning(font, outlines)
-
-        if path.parent.name in NUMERIC_FAMILIES:
-            kerning_changed = kern_punctuation_pairs(font, path.parent.name) or kerning_changed
+        kerning_changed = kern_punctuation_pairs(font, family) or kerning_changed
 
         if not any((italic_changed, gsub_changed, kerning_changed)):
             return False
@@ -606,7 +603,7 @@ def customize_font(path):
 def use_text_as_regular(directory):
     changed = []
 
-    if directory.name not in TEXT_DEFAULT_FAMILIES:
+    if directory.name not in SUPPORTED_FAMILIES:
         return changed
 
     for source in sorted(directory.glob("*-Text*.ttf")):
