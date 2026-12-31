@@ -198,6 +198,21 @@ class FontDefaultsTests(unittest.TestCase):
                             self.assertGreater(adjustment("13"), 0)
 
     @unittest.skipUnless(shutil.which("hb-shape"), "Requires the HarfBuzz hb-shape command")
+    def test_lt_kerning(self):
+        # ĹT retains the original L/T class adjustment in each style.
+        sample = "LT ĹT FILTER"
+
+        for path in FONT_PATHS:
+            with self.subTest(font=path.name):
+                plain = shape(path, sample, "kern=0")
+                kerned = shape(path, sample)
+                adjustments = [k["ax"] - p["ax"] for k, p in zip(kerned, plain)]
+                expected = adjustments[sample.index("Ĺ")] - (20 if path.parent.name == "sans" else 14)
+
+                self.assertEqual(adjustments[0], expected)
+                self.assertEqual(adjustments[sample.rindex("L")], expected)
+
+    @unittest.skipUnless(shutil.which("hb-shape"), "Requires the HarfBuzz hb-shape command")
     def test_seven_period_kerning(self):
         for path in FONT_PATHS:
             for sample in ("7.", "7.5"):

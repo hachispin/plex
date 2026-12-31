@@ -514,7 +514,7 @@ def figure_kerning(font, family, oldstyle):
     return pairs
 
 
-def kern_punctuation_pairs(font, family):
+def kern_desktop_pairs(font, family):
     gpos = font.get("GPOS")
 
     if gpos is None or gpos.table.FeatureList is None:
@@ -541,10 +541,26 @@ def kern_punctuation_pairs(font, family):
     # precedence over its class-based fallback without replacing other pairs.
     lookups = list(kerning_subtables(gpos))
 
-    if lookups:
-        return set_kerning_pairs(lookups[-1][0], pairs, glyph_map)
+    if not lookups:
+        raise ValueError("No suitable kerning lookup for desktop pairs")
 
-    raise ValueError("No suitable kerning lookup for punctuation pairs")
+    # Start from the native class value on every run. Only plain LT gets
+    # the exception, leaving the spacing of accented letters intact.
+    left, right = cmap[ord("L")], cmap[ord("T")]
+
+    for subtable in lookups[-1]:
+        if subtable.Format != 2 or left not in subtable.Coverage.glyphs:
+            continue
+
+        row = subtable.ClassDef1.classDefs.get(left, 0)
+        col = subtable.ClassDef2.classDefs.get(right, 0)
+        native = subtable.Class1Record[row].Class2Record[col].Value1.XAdvance
+        pairs[left, right] = native - (20 if family == "sans" else 14)
+        break
+    else:
+        raise ValueError("Missing LT kerning class")
+
+    return set_kerning_pairs(lookups[-1][0], pairs, glyph_map)
 
 
 def customize_font(path):
@@ -573,7 +589,7 @@ def customize_font(path):
         with TTFont(path) as outlines:
             kerning_changed = match_slash_kerning(font, outlines)
 
-        kerning_changed = kern_punctuation_pairs(font, family) or kerning_changed
+        kerning_changed = kern_desktop_pairs(font, family) or kerning_changed
 
         if not any((italic_changed, gsub_changed, kerning_changed)):
             return False
